@@ -13,5 +13,5 @@ def recommend_book(genre: str) -> str:
 async def enable_recommendations(ctx: Context) -> str:
     """Switch on the recommendation tool."""
     mcp.add_tool(recommend_book)
-    await ctx.session.send_tool_list_changed()
+    await ctx.notify_tools_changed()
     return "Recommendations are now available."
