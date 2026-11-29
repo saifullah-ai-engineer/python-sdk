@@ -293,6 +293,32 @@ async def test_legacy_capability_derivation_ignores_listen() -> None:
     assert opted_in.tools is not None and opted_in.tools.list_changed is True
 
 
+def test_server_notification_options_are_the_handshake_default() -> None:
+    """SDK-defined: a Server constructed with notification_options advertises them
+    on the handshake-era path, and an explicit argument still wins."""
+
+    async def list_tools(
+        ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
+        raise NotImplementedError
+
+    server = Server(
+        "caps",
+        on_list_tools=list_tools,
+        notification_options=NotificationOptions(tools_changed=True),
+    )
+
+    configured = server.get_capabilities()
+    assert configured.tools is not None and configured.tools.list_changed is True
+
+    initialized = server.create_initialization_options()
+    assert initialized.capabilities.tools is not None
+    assert initialized.capabilities.tools.list_changed is True
+
+    explicit = server.get_capabilities(NotificationOptions(tools_changed=False))
+    assert explicit.tools is not None and explicit.tools.list_changed is False
+
+
 @pytest.mark.anyio
 async def test_unconfigured_experimental_is_omitted_from_both_initialize_and_discover() -> None:
     """SDK-defined: a server with no experimental capabilities configured leaves
