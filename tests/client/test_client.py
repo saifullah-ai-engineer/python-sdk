@@ -114,9 +114,9 @@ async def test_client_is_initialized(app: MCPServer):
     async with Client(app, mode="legacy") as client:
         assert client.server_capabilities == snapshot(
             ServerCapabilities(
-                prompts=PromptsCapability(list_changed=False),
-                resources=ResourcesCapability(subscribe=False, list_changed=False),
-                tools=ToolsCapability(list_changed=False),
+                prompts=PromptsCapability(list_changed=True),
+                resources=ResourcesCapability(subscribe=False, list_changed=True),
+                tools=ToolsCapability(list_changed=True),
             )
         )
         assert client.server_info is not None
