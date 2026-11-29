@@ -2,13 +2,16 @@
 
 import inspect
 
+import anyio
 import httpx2
 import pytest
 from mcp_types import INVALID_REQUEST, ResourceUpdatedNotification, TextContent
+from mcp_types.version import LATEST_MODERN_VERSION
 
 from docs_src.legacy_clients import tutorial001, tutorial001_client, tutorial002, tutorial003
 from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
+from mcp.client.subscriptions import ResourceUpdated
 from mcp.server import MCPServer
 
 # See test_index.py for why this is a per-module mark and not a conftest hook.
@@ -138,7 +141,7 @@ async def test_stateless_http_kills_the_legacy_back_channel_and_only_the_legacy_
 
 
 async def test_the_legacy_notification_verb_reaches_a_legacy_client() -> None:
-    """tutorial003: `ctx.session.send_resource_updated` lands on the legacy client's standalone stream."""
+    """tutorial003: `ctx.notify_resource_updated` lands on the legacy client's standalone stream."""
     received: list[object] = []
 
     async def on_message(message: object) -> None:
@@ -152,9 +155,13 @@ async def test_the_legacy_notification_verb_reaches_a_legacy_client() -> None:
     assert notification.params.uri == "stock://Dune"
 
 
-async def test_calling_both_notification_verbs_is_safe_on_both_eras() -> None:
-    """tutorial003: the two-line fork never errors, whichever era the caller is on."""
-    async with Client(tutorial003.mcp, mode="legacy") as legacy, Client(tutorial003.mcp) as modern:
-        for client in (legacy, modern):
-            result = await client.call_tool("restock", {"title": "Dune", "copies": 1})
-            assert not result.is_error
+async def test_the_notify_call_reaches_a_modern_client_too() -> None:
+    """tutorial003: the same single `notify_resource_updated` call reaches a modern client on its
+    `subscriptions/listen` stream, so the page's one-line pattern covers both eras."""
+    async with Client(tutorial003.mcp, mode=LATEST_MODERN_VERSION) as client:
+        with anyio.fail_after(10):
+            async with client.listen(resource_subscriptions=["stock://Dune"]) as sub:
+                assert sub.honored.resource_subscriptions == ["stock://Dune"]
+                result = await client.call_tool("restock", {"title": "Dune", "copies": 1})
+                assert not result.is_error
+                assert await anext(sub) == ResourceUpdated(uri="stock://Dune")

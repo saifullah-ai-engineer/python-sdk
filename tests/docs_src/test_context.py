@@ -54,7 +54,7 @@ async def test_a_context_only_tool_takes_no_arguments() -> None:
 
 
 async def test_register_a_tool_at_runtime_and_notify_the_client() -> None:
-    """tutorial003: `mcp.add_tool` takes effect immediately and `send_tool_list_changed` reaches the client."""
+    """tutorial003: `mcp.add_tool` takes effect immediately and `notify_tools_changed` reaches the client."""
     messages: list[object] = []
 
     async def collect(message: object) -> None:
