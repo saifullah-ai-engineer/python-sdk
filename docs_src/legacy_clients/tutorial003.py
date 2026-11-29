@@ -17,5 +17,4 @@ async def restock(title: str, copies: int, ctx: Context) -> str:
     """Put copies of a book back on the shelf."""
     STOCK[title] = STOCK.get(title, 0) + copies
     await ctx.notify_resource_updated(f"stock://{title}")
-    await ctx.session.send_resource_updated(f"stock://{title}")
     return f"{STOCK[title]} in stock"
