@@ -99,11 +99,11 @@ What a server offers is not fixed at import time. Register a tool at runtime, th
 ```
 
 * `mcp.add_tool(recommend_book)` registers a plain function as a tool: name, description and schema derived exactly as `@mcp.tool()` would have.
-* `await ctx.session.send_tool_list_changed()` sends `notifications/tools/list_changed`. A client that receives it calls `tools/list` again and sees `recommend_book`.
+* `await ctx.notify_tools_changed()` announces the change on whichever channel the client listens on: a `subscriptions/listen` stream on a 2026-07-28 connection, the session on an earlier one. A client that receives it calls `tools/list` again and sees `recommend_book`.
 
-The siblings are `send_resource_list_changed()`, `send_prompt_list_changed()`, and `send_resource_updated(uri)` for a change to one specific resource.
+The siblings are `notify_prompts_changed()`, `notify_resources_changed()`, and `notify_resource_updated(uri)` for a change to one specific resource.
 
-On a 2026-07-28 connection, clients receive change notifications only on a `subscriptions/listen` stream they opened, so the `send_*` methods above do not reach those streams. The `Context` publish methods deliver to every subscribed stream at once: `await ctx.notify_tools_changed()`, `await ctx.notify_prompts_changed()`, `await ctx.notify_resources_changed()`, and `await ctx.notify_resource_updated(uri)`. The whole story, including scaling out across replicas, is in **[Subscriptions](subscriptions.md)**.
+The `send_*` methods on `ctx.session` (`send_tool_list_changed()` and friends) write to the session directly, so they reach legacy clients only; on a 2026-07-28 connection the notification is dropped. Prefer the `notify_*` methods: one call covers both eras. The whole story, including scaling out across replicas, is in **[Subscriptions](subscriptions.md)**.
 
 !!! check
     Before anyone runs `enable_recommendations`, the tool you are promising does not exist. Call it
@@ -122,7 +122,7 @@ On a 2026-07-28 connection, clients receive change notifications only on a `subs
 * It is invisible to the model: the input schema only ever contains your real arguments.
 * `ctx.request_id` identifies the request; `ctx.request_context.lifespan_context` is what your startup yielded.
 * `await ctx.read_resource(uri)` lets a tool read the server's own resources.
-* `ctx.session` is the channel back to the client: `send_tool_list_changed()` and its siblings tell it to re-fetch a list you changed.
+* `ctx.notify_tools_changed()` and its siblings tell the client to re-fetch a list you changed, on either era's channel; `ctx.session.send_*` reaches legacy clients only.
 * Progress reporting and elicitation also start at `Context`; each has its own page.
 
 Parameters the model never sees, filled by your own functions, are **[Dependencies](dependencies.md)**.
