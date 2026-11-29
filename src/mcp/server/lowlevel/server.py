@@ -144,6 +144,7 @@ class Server(Generic[LifespanResultT]):
             AbstractAsyncContextManager[LifespanResultT],
         ] = lifespan,
         get_tool_input_schema: Callable[[str], Mapping[str, Any] | None] | None = None,
+        notification_options: NotificationOptions | None = None,
         # Request handlers
         on_list_tools: Callable[
             [ServerRequestContext[LifespanResultT], types.PaginatedRequestParams | None],
@@ -228,6 +229,7 @@ class Server(Generic[LifespanResultT]):
             AbstractAsyncContextManager[LifespanResultT],
         ] = lifespan,
         get_tool_input_schema: Callable[[str], Mapping[str, Any] | None] | None = None,
+        notification_options: NotificationOptions | None = None,
         # Request handlers
         on_list_tools: Callable[
             [ServerRequestContext[LifespanResultT], types.PaginatedRequestParams | None],
@@ -321,6 +323,7 @@ class Server(Generic[LifespanResultT]):
             AbstractAsyncContextManager[LifespanResultT],
         ] = lifespan,
         get_tool_input_schema: Callable[[str], Mapping[str, Any] | None] | None = None,
+        notification_options: NotificationOptions | None = None,
         # Request handlers
         on_list_tools: Callable[
             [ServerRequestContext[LifespanResultT], types.PaginatedRequestParams | None],
@@ -428,6 +431,11 @@ class Server(Generic[LifespanResultT]):
         # after the handler returns; fields the handler set explicitly win.
         self.cache_hints: dict[str, CacheHint] = validate_cache_hints(cache_hints)
         self.lifespan = lifespan
+        self.notification_options = notification_options or NotificationOptions()
+        """Handshake-era `listChanged` flags, used when `create_initialization_options`
+        or `get_capabilities` is called without explicit options. Higher layers whose
+        lists change at runtime (e.g. `MCPServer`) set these so handshake-era clients
+        are told the lists may change; the modern branch ignores them."""
         self.get_tool_input_schema = get_tool_input_schema
         """Returns a tool's input schema by name, or `None` when there is nothing to validate.
 
@@ -555,7 +563,7 @@ class Server(Generic[LifespanResultT]):
             title=self.title,
             description=self.description,
             capabilities=self.get_capabilities(
-                notification_options or NotificationOptions(),
+                notification_options or self.notification_options,
                 experimental_capabilities,
                 extensions,
             ),
@@ -584,9 +592,10 @@ class Server(Generic[LifespanResultT]):
         `resources.subscribe` derive from whether that method is served -
         `notification_options` and the legacy `resources/subscribe` handler
         (which the modern wire cannot dispatch) are ignored. When omitted, the
-        handshake-era derivation applies unchanged.
+        handshake-era derivation applies unchanged, with `notification_options`
+        defaulting to the options configured on this server.
         """
-        notification_options = notification_options or NotificationOptions()
+        notification_options = notification_options or self.notification_options
         prompts_capability = None
         resources_capability = None
         tools_capability = None
