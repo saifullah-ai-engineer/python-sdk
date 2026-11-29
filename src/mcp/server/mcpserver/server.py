@@ -68,7 +68,7 @@ from mcp.server.extension import (
     validate_extension_identifier,
 )
 from mcp.server.lowlevel.helper_types import ReadResourceContents
-from mcp.server.lowlevel.server import LifespanResultT, Server
+from mcp.server.lowlevel.server import LifespanResultT, NotificationOptions, Server
 from mcp.server.lowlevel.server import lifespan as default_lifespan
 from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import (
@@ -219,6 +219,11 @@ class MCPServer(Generic[LifespanResultT]):
             version=version,
             cache_hints=cache_hints,
             get_tool_input_schema=self._tool_input_schema,
+            # The lists are mutable at runtime through the public add/remove API,
+            # so handshake-era clients are told they may change. Modern clients
+            # derive the flags from subscriptions/listen instead, so this only
+            # affects the handshake branch of get_capabilities.
+            notification_options=NotificationOptions(tools_changed=True, prompts_changed=True, resources_changed=True),
             on_list_tools=self._handle_list_tools,
             on_call_tool=self._handle_call_tool,
             on_list_resources=self._handle_list_resources,

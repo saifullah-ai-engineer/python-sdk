@@ -4,6 +4,7 @@ from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any, Generic, Self, cast
 
 from mcp_types import ClientCapabilities, InputRequiredResult, InputResponseRequestParams, InputResponses, LoggingLevel
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import AnyUrl, BaseModel, ModelWrapValidatorHandler, model_validator
 from typing_extensions import deprecated
 
@@ -133,27 +134,64 @@ class Context(BaseModel, Generic[LifespanContextT, RequestT]):
             raise ValueError("Context is not available outside of a request")
         return self._subscriptions
 
+    @property
+    def _notify_via_bus(self) -> bool:
+        """Whether a change event goes to `subscriptions/listen` subscribers.
+
+        Modern connections and programmatic invocations (no request, so no
+        negotiated version) both use the bus; only a handshake-era request has
+        a session to send on instead.
+        """
+        return self.protocol_version is None or self.protocol_version in MODERN_PROTOCOL_VERSIONS
+
     async def notify_tools_changed(self) -> None:
-        """Publish a tools list-changed event to `subscriptions/listen` subscribers."""
-        await self._bus.publish(ToolsListChanged())
+        """Announce that the tool list changed.
+
+        On a 2026-07-28 connection the event is published to `subscriptions/listen`
+        subscribers; on earlier protocol versions it is sent on the session, where a
+        legacy client reads it directly.
+        """
+        if self._notify_via_bus:
+            await self._bus.publish(ToolsListChanged())
+        else:
+            await self.request_context.session.send_tool_list_changed()
 
     async def notify_prompts_changed(self) -> None:
-        """Publish a prompts list-changed event to `subscriptions/listen` subscribers."""
-        await self._bus.publish(PromptsListChanged())
+        """Announce that the prompt list changed.
+
+        On a 2026-07-28 connection the event is published to `subscriptions/listen`
+        subscribers; on earlier protocol versions it is sent on the session, where a
+        legacy client reads it directly.
+        """
+        if self._notify_via_bus:
+            await self._bus.publish(PromptsListChanged())
+        else:
+            await self.request_context.session.send_prompt_list_changed()
 
     async def notify_resources_changed(self) -> None:
-        """Publish a resources list-changed event to `subscriptions/listen` subscribers."""
-        await self._bus.publish(ResourcesListChanged())
+        """Announce that the resource list changed.
+
+        On a 2026-07-28 connection the event is published to `subscriptions/listen`
+        subscribers; on earlier protocol versions it is sent on the session, where a
+        legacy client reads it directly.
+        """
+        if self._notify_via_bus:
+            await self._bus.publish(ResourcesListChanged())
+        else:
+            await self.request_context.session.send_resource_list_changed()
 
     async def notify_resource_updated(self, uri: str | AnyUrl) -> None:
-        """Publish a resource-updated event for `uri` to `subscriptions/listen` subscribers.
+        """Announce that the resource at `uri` changed.
 
         The URI is matched as an exact string against each stream's filter.
-        Reaches `subscriptions/listen` streams only; clients on earlier
-        protocol versions that used `resources/subscribe` are notified via
-        `ctx.session.send_resource_updated(uri)` instead.
+        On a 2026-07-28 connection the event is published to `subscriptions/listen`
+        subscribers; on earlier protocol versions it is sent on the session, where a
+        legacy client reads it directly.
         """
-        await self._bus.publish(ResourceUpdated(uri=str(uri)))
+        if self._notify_via_bus:
+            await self._bus.publish(ResourceUpdated(uri=str(uri)))
+        else:
+            await self.request_context.session.send_resource_updated(str(uri))
 
     async def read_resource(self, uri: str | AnyUrl) -> Iterable[ReadResourceContents]:
         """Read a resource by URI.
