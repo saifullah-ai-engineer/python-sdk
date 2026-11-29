@@ -150,16 +150,16 @@ Tools, resources, prompts, structured output, progress, errors: none of them car
 
 There is exactly one thing left, and it is **change notifications**, because the two eras listen on different pipes:
 
-* A `2026-07-28` client opens a `subscriptions/listen` stream and reads the subscriptions bus. `ctx.notify_resource_updated()` (and `notify_tools_changed()`, `notify_prompts_changed()`, `notify_resources_changed()`) publish there, and *only* there. **[Subscriptions](../handlers/subscriptions.md)** is that page.
-* A legacy client reads the standalone stream its session keeps open. `ctx.session.send_resource_updated()` (and `send_tool_list_changed()` and friends) write to the *connection* that carried the request: for a legacy session, that is its standalone stream. A modern connection has no place for it: over HTTP there is no such channel, and over stdio the four change-notification kinds ride `subscriptions/listen` streams only, so on a modern connection the notification is quietly dropped.
+* A `2026-07-28` client opens a `subscriptions/listen` stream and reads the subscriptions bus. `ctx.notify_resource_updated()` (and `notify_tools_changed()`, `notify_prompts_changed()`, `notify_resources_changed()`) publish there. **[Subscriptions](../handlers/subscriptions.md)** is that page.
+* A legacy client reads the standalone stream its session keeps open. The same `notify_*` calls send there instead: each one picks the channel by the connection's negotiated version, so one call reaches both eras.
 
-Over HTTP, neither call reaches the other era's clients. To tell everyone, call both:
+The `send_*` methods on `ctx.session` (`send_resource_updated()` and friends) write to the session directly, so they reach legacy clients only; on a modern connection the notification is quietly dropped. The old pattern of calling both `notify_*` and `send_*` now delivers twice to a legacy client, so call only `notify_*`:
 
-```python title="server.py" hl_lines="19-20"
+```python title="server.py" hl_lines="19"
 --8<-- "docs_src/legacy_clients/tutorial003.py"
 ```
 
-Two lines, no `if`, no version check, and you are done. That is the entire list of things a handler does differently because a legacy client exists.
+One line, no `if`, no version check, and you are done. That is the entire list of things a handler does differently because a legacy client exists.
 
 ## Recap
 
