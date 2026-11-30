@@ -384,6 +384,7 @@ class StreamableHTTPServerTransport:
         status_code: HTTPStatus,
         error_code: int = INVALID_REQUEST,
         headers: dict[str, str] | None = None,
+        request_id: RequestId | None = None,
     ) -> Response:
         """Create an error response with a simple string message."""
         response_headers = {"Content-Type": CONTENT_TYPE_JSON}
@@ -396,7 +397,7 @@ class StreamableHTTPServerTransport:
         # Return a properly formatted JSON error response
         error_response = JSONRPCError(
             jsonrpc="2.0",
-            id=None,
+            id=request_id,
             error=ErrorData(code=error_code, message=error_message),
         )
 
@@ -640,6 +641,23 @@ class StreamableHTTPServerTransport:
             )
 
             request_id = str(message.id)
+
+            # The MCP base protocol requires that "the request ID MUST NOT have been
+            # previously used by the requestor within the same session". A duplicate
+            # would silently overwrite the in-flight request's response stream, so
+            # reject it and leave the existing request untouched. This guard precedes
+            # both branches (and the priming-event mint), so no per-request state is
+            # created for a duplicate id.
+            if request_id in self._request_streams:
+                logger.warning(f"Duplicate request id {request_id!r} already in flight on this session")
+                response = self._create_error_response(
+                    f"Conflict: request id {request_id!r} is already in flight on this session",
+                    HTTPStatus.CONFLICT,
+                    INVALID_REQUEST,
+                    request_id=request_id,
+                )
+                await response(scope, receive, send)
+                return
 
             if self.is_json_response_enabled:
                 self._request_streams[request_id] = anyio.create_memory_object_stream[EventMessage](
