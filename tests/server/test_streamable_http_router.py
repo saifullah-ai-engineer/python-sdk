@@ -1,8 +1,11 @@
 """Regression coverage for the StreamableHTTP per-session response router."""
 
+import json
+from typing import Any
+
 import anyio
 import pytest
-from mcp_types import JSONRPCMessage, JSONRPCResponse
+from mcp_types import JSONRPCMessage, JSONRPCRequest, JSONRPCResponse
 from starlette.types import Message, Scope
 
 from mcp.server.streamable_http import (
@@ -157,3 +160,85 @@ async def test_terminated_transport_answers_404() -> None:
 
     assert post.sent[0]["type"] == "http.response.start"
     assert post.sent[0]["status"] == 404
+
+
+def _response_status(post: _AsgiPost) -> Any:
+    start = next(message for message in post.sent if message["type"] == "http.response.start")
+    return start["status"]
+
+
+def _response_body(post: _AsgiPost) -> dict[str, Any]:
+    body = b"".join(message.get("body", b"") for message in post.sent if message["type"] == "http.response.body")
+    return json.loads(body)
+
+
+def _duplicate_post_headers() -> list[tuple[bytes, bytes]]:
+    return [
+        (b"accept", b"application/json"),
+        (b"content-type", b"application/json"),
+        (b"mcp-session-id", b"sid"),
+        (b"mcp-protocol-version", b"2025-11-25"),
+    ]
+
+
+@pytest.mark.anyio
+async def test_duplicate_request_id_rejected_with_conflict() -> None:
+    """A POST whose id matches an in-flight request gets 409 and leaves the original stream alone (#2655)."""
+    transport = StreamableHTTPServerTransport(mcp_session_id="sid", is_json_response_enabled=True)
+    in_flight = anyio.create_memory_object_stream[EventMessage](REQUEST_STREAM_BUFFER_SIZE)
+    transport._request_streams["dup-1"] = in_flight
+    post = _AsgiPost(
+        b'{"jsonrpc":"2.0","id":"dup-1","method":"tools/list","params":{}}',
+        _duplicate_post_headers(),
+    )
+    try:
+        async with transport.connect():
+            with anyio.fail_after(5):
+                await transport.handle_request(post.scope, post.receive, post.send)
+            assert transport._request_streams["dup-1"] is in_flight
+    finally:
+        await in_flight[0].aclose()
+        await in_flight[1].aclose()
+
+    assert _response_status(post) == 409
+    body = _response_body(post)
+    assert body["id"] == "dup-1"
+    assert body["error"]["code"] == -32600
+
+
+@pytest.mark.anyio
+async def test_concurrent_duplicate_request_id_serves_first_request() -> None:
+    """Two overlapping POSTs sharing an id: the first is served, the duplicate gets 409 (#2655)."""
+    transport = StreamableHTTPServerTransport(mcp_session_id="sid", is_json_response_enabled=True)
+    headers = _duplicate_post_headers()
+    body = b'{"jsonrpc":"2.0","id":"dup-1","method":"tools/list","params":{}}'
+    first = _AsgiPost(body, headers)
+    duplicate = _AsgiPost(body, headers)
+    first_done = anyio.Event()
+    duplicate_done = anyio.Event()
+
+    async def _run_post(post: _AsgiPost, done: anyio.Event) -> None:
+        await transport.handle_request(post.scope, post.receive, post.send)
+        done.set()
+
+    async with transport.connect() as (read_stream, write_stream):
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(_run_post, first, first_done)
+            with anyio.fail_after(5):
+                forwarded = await read_stream.receive()
+            assert isinstance(forwarded, SessionMessage)
+            assert isinstance(forwarded.message, JSONRPCRequest)
+            assert str(forwarded.message.id) == "dup-1"
+            tg.start_soon(_run_post, duplicate, duplicate_done)
+            with anyio.fail_after(5):
+                await duplicate_done.wait()
+            await write_stream.send(SessionMessage(JSONRPCResponse(jsonrpc="2.0", id="dup-1", result={})))
+            with anyio.fail_after(5):
+                await first_done.wait()
+
+    assert _response_status(first) == 200
+    assert _response_body(first) == {"jsonrpc": "2.0", "id": "dup-1", "result": {}}
+    assert _response_status(duplicate) == 409
+    duplicate_body = _response_body(duplicate)
+    assert duplicate_body["id"] == "dup-1"
+    assert duplicate_body["error"]["code"] == -32600
