@@ -62,6 +62,15 @@ class _ElicitationJsonSchema(GenerateJsonSchema):
     already does for any field with a default.
     """
 
+    def literal_schema(self, schema: core_schema.LiteralSchema) -> JsonSchemaValue:
+        # Pydantic renders a single-value Literal as `const`, which no
+        # PrimitiveSchemaDefinition accepts inside `items`. Emit a one-item
+        # `enum` instead, matching how multi-value Literals already render.
+        result = super().literal_schema(schema)
+        if "const" in result:
+            result["enum"] = [result.pop("const")]
+        return result
+
     def nullable_schema(self, schema: core_schema.NullableSchema) -> JsonSchemaValue:
         return self.generate_inner(schema["schema"])
 
