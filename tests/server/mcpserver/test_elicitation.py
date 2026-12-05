@@ -403,3 +403,34 @@ async def test_elicitation_literal_field_renders_as_a_spec_enum_schema():
         return ElicitResult(action="accept", content={"size": "m", "extras": ["a"]})
 
     await call_tool_and_assert(mcp, callback, "pick", {}, "m:a")
+
+
+@pytest.mark.anyio
+async def test_elicitation_single_option_literal_renders_as_spec_enum_schema():
+    """A single-option `Literal[...]` renders as a one-item enum, not `const`, and passes the gate."""
+    mcp = MCPServer(name="SingleOptionLiteralServer")
+
+    class SingleOptionSchema(BaseModel):
+        channel: Literal["email"] = Field(description="Channel")
+        channels: list[Literal["email"]] = Field(description="Channels")
+
+    @mcp.tool(description="Single option literal selection")
+    async def pick(ctx: Context) -> str:
+        result = await ctx.elicit(message="Pick", schema=SingleOptionSchema)
+        if result.action == "accept" and result.data:
+            return f"{result.data.channel}:{','.join(result.data.channels)}"
+        raise NotImplementedError
+
+    async def callback(context: ClientRequestContext, params: ElicitRequestParams):
+        assert isinstance(params, types.ElicitRequestFormParams)
+        channel = params.requested_schema["properties"]["channel"]
+        assert channel["enum"] == ["email"]
+        assert channel["type"] == "string"
+        assert "const" not in channel
+        items = params.requested_schema["properties"]["channels"]["items"]
+        assert items["enum"] == ["email"]
+        assert items["type"] == "string"
+        assert "const" not in items
+        return ElicitResult(action="accept", content={"channel": "email", "channels": ["email"]})
+
+    await call_tool_and_assert(mcp, callback, "pick", {}, "email:email")
