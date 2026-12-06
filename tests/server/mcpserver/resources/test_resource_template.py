@@ -2,13 +2,21 @@ import json
 import threading
 from typing import Any
 
+import anyio
+import anyio.to_thread
 import pytest
 from mcp_types import Annotations, ElicitRequest, ElicitRequestFormParams, InputRequiredResult
 from pydantic import BaseModel
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ResourceError
-from mcp.server.mcpserver.resources import FunctionResource, ResourceTemplate
+from mcp.server.mcpserver.resources import (
+    BinaryResource,
+    FunctionResource,
+    Resource,
+    ResourceTemplate,
+    TextResource,
+)
 from mcp.server.mcpserver.resources.templates import (
     DEFAULT_RESOURCE_SECURITY,
     ResourceSecurity,
@@ -215,7 +223,7 @@ class TestResourceTemplate:
             Context(),
         )
 
-        assert isinstance(resource, FunctionResource)
+        assert isinstance(resource, TextResource)
         content = await resource.read()
         assert isinstance(content, str)
         data = json.loads(content)
@@ -256,7 +264,7 @@ class TestResourceTemplate:
             Context(),
         )
 
-        assert isinstance(resource, FunctionResource)
+        assert isinstance(resource, TextResource)
         content = await resource.read()
         assert content == "Hello, world!"
 
@@ -279,7 +287,7 @@ class TestResourceTemplate:
             Context(),
         )
 
-        assert isinstance(resource, FunctionResource)
+        assert isinstance(resource, BinaryResource)
         content = await resource.read()
         assert content == b"test"
 
@@ -306,7 +314,7 @@ class TestResourceTemplate:
             Context(),
         )
 
-        assert isinstance(resource, FunctionResource)
+        assert isinstance(resource, TextResource)
         content = await resource.read()
         assert isinstance(content, str)
         data = json.loads(content)
@@ -338,7 +346,7 @@ class TestResourceTemplate:
             Context(),
         )
 
-        assert isinstance(resource, FunctionResource)
+        assert isinstance(resource, TextResource)
         content = await resource.read()
         assert content == '"hello"'
 
@@ -475,7 +483,7 @@ async def test_sync_fn_runs_in_worker_thread():
     template = ResourceTemplate.from_function(fn=blocking_fn, uri_template="test://{name}")
     resource = await template.create_resource("test://world", {"name": "world"}, Context())
 
-    assert isinstance(resource, FunctionResource)
+    assert isinstance(resource, TextResource)
     assert await resource.read() == "hello world"
     assert fn_thread[0] != main_thread
 
@@ -520,3 +528,52 @@ def test_template_return_annotation_is_not_run_through_tool_output_schema_deriva
 
     template = ResourceTemplate.from_function(charts, uri_template="charts://{year}")
     assert template.uri_template == "charts://{year}"
+
+
+@pytest.mark.anyio
+async def test_create_resource_read_needs_no_worker_thread(monkeypatch: pytest.MonkeyPatch):
+    """#3889: reading a resource created from a template must not cross into a worker thread.
+
+    The template function itself still runs in a thread when it is sync; the
+    read afterwards must not add another hop for sync functions, or any hop
+    for async ones.
+    """
+    hops: list[str] = []
+    original_run_sync = anyio.to_thread.run_sync
+
+    async def counting_run_sync(func: Any, *args: Any, **kwargs: Any) -> Any:
+        hops.append("hop")
+        return await original_run_sync(func, *args, **kwargs)
+
+    monkeypatch.setattr(anyio.to_thread, "run_sync", counting_run_sync)
+
+    def sync_fn(name: str) -> str:
+        return f"sync {name}"
+
+    async def async_fn(name: str) -> str:
+        return f"async {name}"
+
+    for fn, expected in ((sync_fn, "sync world"), (async_fn, "async world")):
+        template = ResourceTemplate.from_function(fn=fn, uri_template="test://{name}")
+        resource = await template.create_resource("test://world", {"name": "world"}, Context())
+        assert isinstance(resource, Resource)
+        hops.clear()
+        assert await resource.read() == expected
+        assert hops == []
+
+
+@pytest.mark.anyio
+async def test_create_resource_returning_resource_keeps_template_metadata():
+    """A template function returning a Resource keeps the FunctionResource wrapper,
+    so the read still delegates to it while the wrapper carries the template's metadata."""
+    inner = TextResource(uri="inner://x", name="inner", text="inner content")
+
+    def get_inner(name: str) -> TextResource:
+        return inner
+
+    template = ResourceTemplate.from_function(fn=get_inner, uri_template="test://{name}", name="outer")
+    resource = await template.create_resource("test://x", {"name": "x"}, Context())
+
+    assert isinstance(resource, FunctionResource)
+    assert resource.name == "outer"
+    assert await resource.read() == "inner content"

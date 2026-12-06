@@ -6,7 +6,7 @@ from pydantic import AnyUrl
 
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError
-from mcp.server.mcpserver.resources import FileResource, FunctionResource, ResourceManager, ResourceTemplate
+from mcp.server.mcpserver.resources import FileResource, ResourceManager, ResourceTemplate, TextResource
 
 
 @pytest.fixture()
@@ -93,7 +93,7 @@ async def test_get_resource_from_template():
     manager._templates[template.uri_template] = template
 
     resource = await manager.get_resource(AnyUrl("greet://world"), Context())
-    assert isinstance(resource, FunctionResource)
+    assert isinstance(resource, TextResource)
     content = await resource.read()
     assert content == "Hello, world!"
 
