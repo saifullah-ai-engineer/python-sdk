@@ -413,6 +413,7 @@ async def test_elicitation_single_option_literal_renders_as_spec_enum_schema():
     class SingleOptionSchema(BaseModel):
         channel: Literal["email"] = Field(description="Channel")
         channels: list[Literal["email"]] = Field(description="Channels")
+        count: Literal[1] = Field(description="Count")
 
     @mcp.tool(description="Single option literal selection")
     async def pick(ctx: Context) -> str:
@@ -431,6 +432,11 @@ async def test_elicitation_single_option_literal_renders_as_spec_enum_schema():
         assert items["enum"] == ["email"]
         assert items["type"] == "string"
         assert "const" not in items
-        return ElicitResult(action="accept", content={"channel": "email", "channels": ["email"]})
+        # A non-string Literal keeps `const`: only string enums are normalized.
+        count = params.requested_schema["properties"]["count"]
+        assert count["const"] == 1
+        assert count["type"] == "integer"
+        assert "enum" not in count
+        return ElicitResult(action="accept", content={"channel": "email", "channels": ["email"], "count": 1})
 
     await call_tool_and_assert(mcp, callback, "pick", {}, "email:email")
