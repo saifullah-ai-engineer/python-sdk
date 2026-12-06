@@ -64,10 +64,13 @@ class _ElicitationJsonSchema(GenerateJsonSchema):
 
     def literal_schema(self, schema: core_schema.LiteralSchema) -> JsonSchemaValue:
         # Pydantic renders a single-value Literal as `const`, which no
-        # PrimitiveSchemaDefinition accepts inside `items`. Emit a one-item
-        # `enum` instead, matching how multi-value Literals already render.
+        # PrimitiveSchemaDefinition accepts inside `items`. For string
+        # literals, emit a one-item `enum` instead, matching how multi-value
+        # Literals already render. Other types keep `const`: MCP form enum
+        # choices are strings, and a non-string Literal still validates
+        # through its own schema type.
         result = super().literal_schema(schema)
-        if "const" in result:
+        if "const" in result and result.get("type") == "string":
             result["enum"] = [result.pop("const")]
         return result
 
