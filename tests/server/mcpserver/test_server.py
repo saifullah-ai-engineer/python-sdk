@@ -64,7 +64,7 @@ from mcp.server.mcpserver.exceptions import (
     UnexpectedToolError,
 )
 from mcp.server.mcpserver.prompts.base import Message, UserMessage
-from mcp.server.mcpserver.resources import FileResource, FunctionResource
+from mcp.server.mcpserver.resources import FileResource, FunctionResource, TextResource
 from mcp.server.mcpserver.resources import Resource as MCPServerResource
 from mcp.server.mcpserver.utilities.types import Audio, Image
 from mcp.server.subscriptions import (
@@ -1001,7 +1001,7 @@ class TestServerResourceTemplates:
 
         # When accessed, should create a concrete resource
         resource = await mcp._resource_manager.get_resource("resource://test/data", Context())
-        assert isinstance(resource, FunctionResource)
+        assert isinstance(resource, TextResource)
         result = await resource.read()
         assert result == "Data for test"
 
