@@ -8,11 +8,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import anyio.to_thread
+import pydantic_core
 from mcp_types import Annotations, Icon, InputRequiredResult
 from pydantic import BaseModel, Field, validate_call
 
 from mcp.server.mcpserver.exceptions import ResourceError, UnexpectedResourceError
-from mcp.server.mcpserver.resources.types import FunctionResource, Resource
+from mcp.server.mcpserver.resources.base import Resource
+from mcp.server.mcpserver.resources.types import BinaryResource, FunctionResource, TextResource
 from mcp.server.mcpserver.utilities.context_injection import find_context_parameter, inject_context
 from mcp.server.mcpserver.utilities.func_metadata import func_metadata
 from mcp.shared._callable_inspection import is_async_callable
@@ -99,6 +101,72 @@ class ResourceSecurityError(ValueError):
         super().__init__(f"Parameter {param!r} of template {template!r} failed security validation")
         self.template = template
         self.param = param
+
+
+def _value_resource(
+    result: Any,
+    *,
+    uri: str,
+    name: str,
+    title: str | None,
+    description: str | None,
+    mime_type: str,
+    icons: list[Icon] | None,
+    annotations: Annotations | None,
+    meta: dict[str, Any] | None,
+) -> Resource:
+    """Hold an already computed template result so read() needs no thread hop.
+
+    A template function returning a Resource keeps the FunctionResource wrapper:
+    read() delegates to it, and the wrapper carries the template's metadata.
+    """
+    if isinstance(result, Resource):
+        return FunctionResource(
+            uri=uri,  # type: ignore
+            name=name,
+            title=title,
+            description=description,
+            mime_type=mime_type,
+            icons=icons,
+            annotations=annotations,
+            meta=meta,
+            fn=lambda: result,
+        )
+    if isinstance(result, bytes):
+        return BinaryResource(
+            uri=uri,  # type: ignore
+            name=name,
+            title=title,
+            description=description,
+            mime_type=mime_type,
+            icons=icons,
+            annotations=annotations,
+            meta=meta,
+            data=result,
+        )
+    if isinstance(result, str):
+        return TextResource(
+            uri=uri,  # type: ignore
+            name=name,
+            title=title,
+            description=description,
+            mime_type=mime_type,
+            icons=icons,
+            annotations=annotations,
+            meta=meta,
+            text=result,
+        )
+    return TextResource(
+        uri=uri,  # type: ignore
+        name=name,
+        title=title,
+        description=description,
+        mime_type=mime_type,
+        icons=icons,
+        annotations=annotations,
+        meta=meta,
+        text=pydantic_core.to_json(result, fallback=str, indent=2).decode(),
+    )
 
 
 class ResourceTemplate(BaseModel):
@@ -231,8 +299,9 @@ class ResourceTemplate(BaseModel):
             if isinstance(result, InputRequiredResult):
                 return result
 
-            return FunctionResource(
-                uri=uri,  # type: ignore
+            return _value_resource(
+                result,
+                uri=uri,
                 name=self.name,
                 title=self.title,
                 description=self.description,
@@ -240,7 +309,6 @@ class ResourceTemplate(BaseModel):
                 icons=self.icons,
                 annotations=self.annotations,
                 meta=self.meta,
-                fn=lambda: result,  # Capture result in closure
             )
         except (ResourceError, MCPError):
             raise
